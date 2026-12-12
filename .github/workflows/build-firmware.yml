@@ -434,24 +434,35 @@ jobs:
           set +e
           make -j"$(nproc)" 2>&1 | tee build.log
           rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ]; then
-            echo "::warning::并行编译失败，改用单线程重跑以拿到完整报错"
-            make -j1 V=s 2>&1 | tee -a build.log
-            rc=${PIPESTATUS[0]}
-          fi
           set -e
           if [ "$rc" -ne 0 ]; then
-            echo "::error::编译失败，日志尾部已写入 Step Summary"
-            {
-              echo "### 编译失败日志尾部"
-              echo
-              echo '```text'
-              tail -n 250 build.log
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::编译失败，日志将由下一步提交到仓库 BUILD_FAILURE_LOG.txt"
             exit "$rc"
           fi
           ccache -s || true
+
+      - name: 保存失败日志到仓库
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [ -f build.log ] || exit 0
+          {
+            echo "run_id=${{ github.run_id }} packages=${{ github.event.inputs.packages || 'luci-app-passwall' }}"
+            echo "===== ERROR lines ====="
+            grep -nE 'error:|Error [0-9]|ERROR|No space left|cannot find|undefined reference|Killed|not found|FAILED|failed to' build.log | tail -n 140 || true
+            echo "===== build.log tail 320 ====="
+            tail -n 320 build.log
+          } > /tmp/build-fail.txt
+          CONTENT=$(base64 -w0 /tmp/build-fail.txt)
+          API="repos/$GH_REPO/contents/BUILD_FAILURE_LOG.txt"
+          SHA=$(gh api "$API?ref=probe-test" --jq .sha 2>/dev/null || true)
+          if [ -n "$SHA" ] && [ "$SHA" != "null" ]; then
+            gh api -X PUT "$API" -f message="save build failure log" -f content="$CONTENT" -f branch=probe-test -f sha="$SHA" >/dev/null 2>&1 || echo "::warning::日志上传失败"
+          else
+            gh api -X PUT "$API" -f message="save build failure log" -f content="$CONTENT" -f branch=probe-test >/dev/null 2>&1 || echo "::warning::日志上传失败"
+          fi
 
       - name: 汇总产物
         env:
