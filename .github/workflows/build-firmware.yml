@@ -431,9 +431,25 @@ jobs:
 
       - name: 编译固件
         run: |
-          if ! make -j"$(nproc)"; then
+          set +e
+          make -j"$(nproc)" 2>&1 | tee build.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
             echo "::warning::并行编译失败，改用单线程重跑以拿到完整报错"
-            make -j1 V=s
+            make -j1 V=s 2>&1 | tee -a build.log
+            rc=${PIPESTATUS[0]}
+          fi
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::编译失败，日志尾部已写入 Step Summary"
+            {
+              echo "### 编译失败日志尾部"
+              echo
+              echo '```text'
+              tail -n 250 build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$rc"
           fi
           ccache -s || true
 
