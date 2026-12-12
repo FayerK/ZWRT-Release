@@ -359,6 +359,22 @@ jobs:
             echo "::error::make defconfig 失败，见上方日志（多为 feeds 元数据或 package Makefile 报错）"
             exit 1
           fi
+
+          # === 规避 GitHub runner 上 rust host 工具链编译失败 ===
+          # Passwall 在 aarch64 默认捆绑 shadowsocks-rust（Rust 实现），会拉入
+          # feeds/packages/lang/rust 的 host 构建，在 Actions runner 上必然失败，
+          # 导致整个 world 构建中断。这里在 defconfig 之后强制关闭这几个符号，
+          # 改用 xray-core / sing-box（Go 实现）提供 SS 协议，功能不受影响。
+          for sym in \
+            luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client \
+            luci-app-passwall_INCLUDE_Shadowsocks_Rust_Server \
+            shadowsocks-rust-sslocal \
+            shadowsocks-rust-ssserver ; do
+            sed -i "/^CONFIG_PACKAGE_${sym}=/d" .config
+            echo "# CONFIG_PACKAGE_${sym} is not set" >> .config
+          done
+          echo "已关闭 Rust 相关符号，检查是否仍被拉入："
+          grep -E 'Shadowsocks_Rust|shadowsocks-rust' .config || echo "  （已全部关闭）"
           if [ ! -s tmp/.packageinfo ]; then
             echo "::error::tmp/.packageinfo 未生成，feeds 安装可能失败"
             exit 1
