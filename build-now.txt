@@ -1,0 +1,2 @@
+Build HX5-9saLite firmware with luci-app-prism
+repo=nKsyn/ZWRT branch=master device=cmdc_hx5-9salite
