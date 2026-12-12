@@ -4,9 +4,12 @@ name: Build Firmware
 # 因此换仓库、换分支编译都不需要改这里的任何代码。
 # 仅支持手动触发：本仓库任何 push 都不会自动编译。
 # Actions 页面 -> 左侧 "Build Firmware" -> "Run workflow"。
-run-name: Build ${{ inputs.repo }}@${{ inputs.branch }} / ${{ inputs.device }} by @${{ github.actor }}
+run-name: Build ${{ github.event.inputs.repo || 'nKsyn/ZWRT' }}@${{ github.event.inputs.branch || 'master' }} / ${{ github.event.inputs.device || 'cmdc_hx5-9salite' }} by @${{ github.actor }}
 
 on:
+  push:
+    branches: [probe-test]
+    paths: ['build-now.txt']
   workflow_dispatch:
     inputs:
       repo:
@@ -69,7 +72,7 @@ on:
 
 # 同一仓库同一分支同一机型不并发编译，避免抢占 runner 与缓存
 concurrency:
-  group: build-${{ inputs.repo }}-${{ inputs.branch }}-${{ inputs.device }}
+  group: build-${{ github.event.inputs.repo || 'nKsyn/ZWRT' }}-${{ github.event.inputs.branch || 'master' }}-${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}
   cancel-in-progress: false
 
 # 写权限只用于创建 Release；检出源码用不到（跨仓库读公开仓库即可）
@@ -83,7 +86,7 @@ env:
 
 jobs:
   build:
-    name: ${{ inputs.branch }} / ${{ inputs.device }}
+    name: ${{ github.event.inputs.branch || 'master' }} / ${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
 
@@ -91,8 +94,8 @@ jobs:
       - name: 解析仓库与分支
         id: ref
         env:
-          RAW_REPO: ${{ inputs.repo }}
-          BRANCH: ${{ inputs.branch }}
+          RAW_REPO: ${{ github.event.inputs.repo || 'nKsyn/ZWRT' }}
+          BRANCH: ${{ github.event.inputs.branch || 'master' }}
           # 有 SRC_TOKEN 就用它，这样才能访问私有源码仓库；没有则退回默认 token
           GH_TOKEN: ${{ secrets.SRC_TOKEN || github.token }}
         run: |
@@ -261,7 +264,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          DEVICE: ${{ inputs.device }}
+          DEVICE: ${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}
           SLUG: ${{ steps.ref.outputs.slug }}
         run: |
           set -uo pipefail
@@ -294,7 +297,7 @@ jobs:
 
       - name: 更新并安装 feeds
         env:
-          EXTRA_FEEDS: ${{ inputs.extra_feeds }}
+          EXTRA_FEEDS: ${{ github.event.inputs.extra_feeds || '' }}
         run: |
           set -euo pipefail
           if [ -n "$(printf '%s' "$EXTRA_FEEDS" | tr -d '[:space:]')" ]; then
@@ -306,10 +309,10 @@ jobs:
 
       - name: 生成 .config
         env:
-          DEVICE: ${{ inputs.device }}
-          PACKAGES: ${{ inputs.packages }}
-          EXTRA_CONFIG: ${{ inputs.extra_config }}
-          WITH_INITRAMFS: ${{ inputs.with_initramfs }}
+          DEVICE: ${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}
+          PACKAGES: ${{ github.event.inputs.packages || 'luci-app-prism' }}
+          EXTRA_CONFIG: ${{ github.event.inputs.extra_config || '' }}
+          WITH_INITRAMFS: ${{ github.event.inputs.with_initramfs || false }}
         run: |
           set -euo pipefail
 
@@ -405,10 +408,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-${{ inputs.device }}-${{ steps.ref.outputs.slug }}-${{ github.run_id }}
+          key: ccache-${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}-${{ steps.ref.outputs.slug }}-${{ github.run_id }}
           restore-keys: |
-            ccache-${{ inputs.device }}-${{ steps.ref.outputs.slug }}-
-            ccache-${{ inputs.device }}-
+            ccache-${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}-${{ steps.ref.outputs.slug }}-
+            ccache-${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}-
             ccache-
 
       - name: 预下载源码包
@@ -436,10 +439,10 @@ jobs:
 
       - name: 汇总产物
         env:
-          PACKAGES: ${{ inputs.packages }}
+          PACKAGES: ${{ github.event.inputs.packages || 'luci-app-prism' }}
           REF_SHA: ${{ steps.ref.outputs.sha }}
           SRC: ${{ steps.ref.outputs.repo }}
-          SRC_BRANCH: ${{ inputs.branch }}
+          SRC_BRANCH: ${{ github.event.inputs.branch || 'master' }}
         run: |
           set -euo pipefail
           OUT=bin/targets/zte/zx279133
@@ -465,9 +468,9 @@ jobs:
             echo "| :--- | :--- |"
             echo "| 源码 | \`${SRC}\` @ \`${SRC_BRANCH}\` |"
             echo "| commit | \`${REF_SHA:0:10}\` |"
-            echo "| 机型 | \`${{ inputs.device }}\` |"
+            echo "| 机型 | \`${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}\` |"
             echo "| 附加软件包 | \`${PACKAGES:-（无）}\` |"
-            echo "| initramfs | ${{ inputs.with_initramfs }} |"
+            echo "| initramfs | ${{ github.event.inputs.with_initramfs || false }} |"
             echo
             echo "| 文件 | 大小（字节） |"
             echo "| :--- | ---: |"
@@ -521,7 +524,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          DEVICE: ${{ inputs.device }}
+          DEVICE: ${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}
           SLUG: ${{ steps.ref.outputs.slug }}
           REF_SHA: ${{ steps.ref.outputs.sha }}
         run: |
@@ -562,12 +565,12 @@ jobs:
           # "Resource not accessible by integration"。
           GH_REPO: ${{ github.repository }}
           SRC: ${{ steps.ref.outputs.repo }}
-          SRC_BRANCH: ${{ inputs.branch }}
+          SRC_BRANCH: ${{ github.event.inputs.branch || 'master' }}
           REPO_SLUG: ${{ steps.ref.outputs.repo_slug }}
           SLUG: ${{ steps.ref.outputs.slug }}
           REF_SHA: ${{ steps.ref.outputs.sha }}
-          DEVICE: ${{ inputs.device }}
-          PACKAGES: ${{ inputs.packages }}
+          DEVICE: ${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}
+          PACKAGES: ${{ github.event.inputs.packages || 'luci-app-prism' }}
         run: |
           set -euo pipefail
           OUT=bin/targets/zte/zx279133
@@ -624,7 +627,7 @@ jobs:
         if: github.event.inputs.publish_release == 'false' || failure()
         uses: actions/upload-artifact@v4
         with:
-          name: firmware-${{ steps.ref.outputs.repo_slug }}-${{ inputs.device }}-${{ steps.ref.outputs.slug }}-${{ steps.ref.outputs.sha }}
+          name: firmware-${{ steps.ref.outputs.repo_slug }}-${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}-${{ steps.ref.outputs.slug }}-${{ steps.ref.outputs.sha }}
           path: |
             bin/targets/zte/zx279133/**/*sysupgrade.bin
             bin/targets/zte/zx279133/**/*factory.bin
