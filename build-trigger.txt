@@ -1,0 +1,3 @@
+trigger build: nKsyn/ZWRT@master / cmdc_hx5-9salite
+packages: luci-app-prism
+requested: 2026-12-12
