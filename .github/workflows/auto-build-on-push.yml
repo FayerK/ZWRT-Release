@@ -1,0 +1,31 @@
+name: Trigger Build (by file marker)
+# 由外部提交 marker 文件触发，转发到 Build Firmware 的 workflow_dispatch。
+on:
+  push:
+    branches: [probe-test]
+    paths: ['build-trigger.txt']
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch Build Firmware
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh workflow run build-firmware.yml \
+            --repo "$GH_REPO" \
+            -f repo=nKsyn/ZWRT \
+            -f branch=master \
+            -f device=cmdc_hx5-9salite \
+            -f packages=luci-app-prism \
+            -f with_initramfs=false \
+            -f publish_release=true \
+            -f build_cache=off
+          echo "Dispatched Build Firmware"
