@@ -310,7 +310,7 @@ jobs:
       - name: 生成 .config
         env:
           DEVICE: ${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}
-          PACKAGES: ${{ github.event.inputs.packages || 'luci-app-passwall luci-i18n-passwall-zh-cn luci-app-openclash dockerd docker docker-compose luci-app-dockerman luci-i18n-dockerman-zh-cn iperf3 htop' }}
+          PACKAGES: ${{ github.event.inputs.packages || 'luci-app-passwall luci-app-openclash iperf3' }}
           EXTRA_CONFIG: ${{ github.event.inputs.extra_config || '' }}
           WITH_INITRAMFS: ${{ github.event.inputs.with_initramfs || false }}
         run: |
@@ -455,7 +455,7 @@ jobs:
 
       - name: 汇总产物
         env:
-          PACKAGES: ${{ github.event.inputs.packages || 'luci-app-passwall luci-i18n-passwall-zh-cn luci-app-openclash dockerd docker docker-compose luci-app-dockerman luci-i18n-dockerman-zh-cn iperf3 htop' }}
+          PACKAGES: ${{ github.event.inputs.packages || 'luci-app-passwall luci-app-openclash iperf3' }}
           REF_SHA: ${{ steps.ref.outputs.sha }}
           SRC: ${{ steps.ref.outputs.repo }}
           SRC_BRANCH: ${{ github.event.inputs.branch || 'master' }}
@@ -586,7 +586,7 @@ jobs:
           SLUG: ${{ steps.ref.outputs.slug }}
           REF_SHA: ${{ steps.ref.outputs.sha }}
           DEVICE: ${{ github.event.inputs.device || 'cmdc_hx5-9salite' }}
-          PACKAGES: ${{ github.event.inputs.packages || 'luci-app-passwall luci-i18n-passwall-zh-cn luci-app-openclash dockerd docker docker-compose luci-app-dockerman luci-i18n-dockerman-zh-cn iperf3 htop' }}
+          PACKAGES: ${{ github.event.inputs.packages || 'luci-app-passwall luci-app-openclash iperf3' }}
         run: |
           set -euo pipefail
           OUT=bin/targets/zte/zx279133
