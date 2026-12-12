@@ -1,2 +1,3 @@
-Build HX5-9saLite firmware with luci-app-prism
+Build HX5-9saLite combo firmware at 2026-12-12 21:50:43 CST
 repo=nKsyn/ZWRT branch=master device=cmdc_hx5-9salite
+packages=luci-app-passwall luci-i18n-passwall-zh-cn luci-app-openclash luci-i18n-openclash-zh-cn dockerd docker docker-compose luci-app-dockerman luci-i18n-dockerman-zh-cn iperf3 htop
