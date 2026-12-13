@@ -1,7 +1,7 @@
-run_id=49035901393 packages=luci-app-passwall
+run_id=49047543300 packages=luci-app-passwall luci-i18n-passwall-zh-cn luci-app-openclash dockerd docker docker-compose luci-app-dockerman luci-i18n-dockerman-zh-cn iperf3 htop
 ===== ERROR lines =====
-93:    ERROR: package/feeds/packages/rust [host] failed to build.
-95:make: *** [/home/runner/work/ZWRT-Release/ZWRT-Release/include/toplevel.mk:239: world] Error 1
+95:    ERROR: package/feeds/packages/rust [host] failed to build.
+97:make: *** [/home/runner/work/ZWRT-Release/ZWRT-Release/include/toplevel.mk:239: world] Error 1
 ===== build.log tail 320 =====
 WARNING: Makefile 'package/feeds/packages/gst1-plugins-base/Makefile' has a dependency on 'libmesa', which does not exist
 WARNING: Makefile 'package/feeds/packages/gst1-plugins-base/Makefile' has a dependency on 'libwayland', which does not exist
@@ -86,15 +86,17 @@ make[2]: Leaving directory '/home/runner/work/ZWRT-Release/ZWRT-Release/scripts/
  make[3] -C package/system/usign host-compile
  make[3] -C feeds/luci/modules/luci-base host-compile
  make[3] -C feeds/luci/contrib/package/csstidy host-compile
- make[3] -C feeds/packages/lang/lua/luarocks host-compile
- make[3] -C feeds/packages/lang/rust host-compile
  make[3] -C feeds/packages/lang/golang/golang-bootstrap host-compile
+ make[3] -C package/devel/gperf host-compile
+ make[3] -C feeds/packages/libs/yaml host-compile
+ make[3] -C feeds/packages/lang/rust host-compile
+ make[3] -C feeds/packages/lang/lua/luarocks host-compile
  make[3] -C feeds/packages/libs/libffi host-compile
  make[3] -C package/utils/bzip2 host-compile
  make[3] -C package/system/apk host-compile
  make[3] -C package/libs/libubox host-compile
+ make[3] -C feeds/packages/lang/ruby host-compile
  make[3] -C feeds/packages/lang/python/python3 host-compile
- make[3] -C feeds/packages/kernel/mdio-netlink compile
     ERROR: package/feeds/packages/rust [host] failed to build.
 make -r world: build failed. Please re-run make with -j1 V=s or V=sc for a higher verbosity level to see what's going on
 make: *** [/home/runner/work/ZWRT-Release/ZWRT-Release/include/toplevel.mk:239: world] Error 1
