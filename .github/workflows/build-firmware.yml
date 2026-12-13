@@ -373,6 +373,13 @@ jobs:
             sed -i "/^CONFIG_PACKAGE_${sym}=/d" .config
             echo "# CONFIG_PACKAGE_${sym} is not set" >> .config
           done
+          # OpenClash 依赖 ruby；aarch64 上 CONFIG_RUBY_ENABLE_YJIT 默认 y，
+          # 它会通过 ruby 的 PKG_BUILD_DEPENDS(RUBY_ENABLE_YJIT:rust/host)
+          # 把 rust/host 拉进构建，同样在 runner 上必然失败。只关 JIT，
+          # 不影响 ruby 解释器本身。
+          sed -i '/^CONFIG_RUBY_ENABLE_YJIT=/d' .config
+          echo "# CONFIG_RUBY_ENABLE_YJIT is not set" >> .config
+
           echo "已关闭 Rust 相关符号，检查是否仍被拉入："
           grep -E 'Shadowsocks_Rust|shadowsocks-rust' .config || echo "  （已全部关闭）"
           if [ ! -s tmp/.packageinfo ]; then
