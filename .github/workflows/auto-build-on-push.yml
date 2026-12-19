@@ -1,19 +1,30 @@
 name: Trigger Build (by file marker)
-# 由外部提交 marker 文件触发，转发到 Build Firmware 的 workflow_dispatch。
+
+# probe-test 分支的外部触发轨：push 修改 build-trigger.txt 即发起一次编译。
+# 本次预设：fxfall/ZWRT @ next（Linux 7.3.9）/ cmdc_hx5-9salite / 只加 iperf3 /
+# 带 initramfs；编译完把 initramfs.itb 套成 initramfs-factory.bin 并挂到新
+# Release（tag: build-fxfall-ZWRT-cmdc_hx5-9salite-next-<sha8>），不会碰旧的
+# build-nKsyn-ZWRT-cmdc_hx5-9salite-master-7e5ef9dd。
+
 on:
   push:
     branches: [probe-test]
     paths: ['build-trigger.txt']
 
 permissions:
+  contents: write
   actions: write
-  contents: read
+
+env:
+  TZ: Asia/Shanghai
 
 jobs:
-  dispatch:
+  build-and-pack:
     runs-on: ubuntu-latest
+    timeout-minutes: 355
+
     steps:
-      - name: Dispatch Build Firmware
+      - name: Dispatch Build Firmware (fxfall/ZWRT next, iperf3, initramfs)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -21,11 +32,105 @@ jobs:
           set -euo pipefail
           gh workflow run build-firmware.yml \
             --repo "$GH_REPO" \
-            -f repo=nKsyn/ZWRT \
-            -f branch=master \
+            -f repo=fxfall/ZWRT \
+            -f branch=next \
             -f device=cmdc_hx5-9salite \
-            -f packages=luci-app-prism \
-            -f with_initramfs=false \
+            -f packages=iperf3 \
+            -f with_initramfs=true \
             -f publish_release=true \
             -f build_cache=off
-          echo "Dispatched Build Firmware"
+          echo "dispatched at $(date -u +%FT%TZ)"
+
+      - name: Wait for the build run
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sleep 20
+          run_id=$(gh run list --workflow build-firmware.yml --event workflow_dispatch \
+                     --limit 1 --json databaseId --jq '.[0].databaseId')
+          echo "build run id: $run_id"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          gh run watch "$run_id" --exit-status --interval 30
+
+      - name: Locate the new release
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release list --limit 100 --json tagName,createdAt,isDraft \
+                  --jq '[.[] | select(.isDraft==false) | select(.tagName | startswith("build-fxfall-ZWRT-cmdc_hx5-9salite-next-"))] | sort_by(.createdAt) | last | .tagName')
+          if [ -z "$tag" ] || [ "$tag" = "null" ]; then
+            echo "::error::no build-fxfall-ZWRT-cmdc_hx5-9salite-next-* release found"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release tag: $tag"
+          gh release view "$tag"
+
+      - name: Build initramfs-factory.bin from initramfs.itb
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          gh release download "$TAG" --pattern '*initramfs.itb' --dir out
+          sha=$(gh release view "$TAG" --json body --jq .body | grep -oE '[0-9a-f]{40}' | head -1)
+          echo "source commit: $sha"
+          curl -fsSL "https://raw.githubusercontent.com/fxfall/ZWRT/${sha}/target/linux/zte/mkfw/zte-onu-mkfw.py" -o mkfw.py
+          itb=$(ls out/*-initramfs.itb | head -1)
+          base=${itb%-initramfs.itb}
+          factory="${base}-initramfs-factory.bin"
+          python3 mkfw.py --dummy-rootfs --slot-size 0x2000000 \
+            "$itb" "$factory" \
+            -v "ImmortalWrt 25.12-SNAPSHOT" -p "HX5-9saLite"
+          ls -l "$factory" "$itb"
+          sha256sum "$factory"
+          echo "FACTORY=$factory" >> "$GITHUB_ENV"
+
+      - name: Attach factory.bin and refresh checksums on the new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p sums
+          if gh release download "$TAG" --pattern 'SHA256SUMS.ci' --dir sums; then
+            if ! grep -q "$FACTORY" sums/SHA256SUMS.ci; then
+              printf '%s  %s\n' "$(sha256sum "$FACTORY" | awk '{print $1}')" "./$FACTORY" >> sums/SHA256SUMS.ci
+            fi
+            gh release upload "$TAG" "$FACTORY" sums/SHA256SUMS.ci --clobber
+          else
+            gh release upload "$TAG" "$FACTORY" --clobber
+          fi
+          gh release view "$TAG"
+
+      - name: Note the lean build and factory in release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          set -euo pipefail
+          notes=$(mktemp)
+          gh release view "$TAG" --json body --jq .body > "$notes"
+          {
+            echo
+            echo "---"
+            echo
+            echo "### 精简版 + iperf3（三件套）"
+            echo
+            echo "- 源码：\`fxfall/ZWRT\` @ \`next\`（Linux 7.3.9）"
+            echo "- 附加软件包：仅 \`iperf3\`（其余为该机型默认包）"
+            echo "- \`initramfs-factory.bin\` 由源码树自带 \`zte-onu-mkfw.py --dummy-rootfs --slot-size 0x2000000\` 从同名 \`initramfs.itb\` 生成（0x99999999 头 + 4 KiB dummy rootfs，可写入 32 MiB kernel1 槽位）"
+            echo "- 打包时间：$(date -u +%FT%TZ)"
+          } >> "$notes"
+          gh release edit "$TAG" --notes-file "$notes"
+          gh release view "$TAG"
