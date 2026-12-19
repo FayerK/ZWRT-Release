@@ -1,6 +1,6 @@
-trigger build: fxfall/ZWRT@next / cmdc_hx5-9salite
+trigger build: fxfall/ZWRT@next (Linux 7.3.9) / cmdc_hx5-9salite
 packages: iperf3 (lean, only iperf3 added)
 with_initramfs: true
 publish_release: true (new tag build-fxfall-ZWRT-cmdc_hx5-9salite-next-<sha8>, old release untouched)
-factory.bin: generated from initramfs.itb via zte-onu-mkfw.py --dummy-rootfs
-requested: 2026-12-19
+factory.bin: generated from initramfs.itb via zte-onu-mkfw.py --dummy-rootfs --slot-size 0x2000000
+requested: 2026-12-19 23:25 +0800 (run #1 after actions re-enabled)
