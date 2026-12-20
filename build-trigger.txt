@@ -2,7 +2,8 @@ trigger build: fxfall/ZWRT@next (Linux 7.3.9) / cmdc_hx5-9salite
 packages: luci-app-openclash (only)
 with_initramfs: true
 publish_release: false (build-firmware uploads Artifact only)
-build_cache: restore+save (rust host precompile fix applied)
+build_cache: restore+save
+extra_config: # CONFIG_RUBY_ENABLE_YJIT is not set (avoid building rust from source)
 factory.bin: NOT generated
 release: created by trigger workflow with unique tag ...-openclash-r<run_number>
-requested: 2026-12-20 18:06 +0800 (rust symlink fix)
+requested: 2026-12-20 18:36 +0800 (YJIT disabled, rust bypassed)
