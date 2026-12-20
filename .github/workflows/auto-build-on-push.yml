@@ -77,9 +77,9 @@ jobs:
           srcsha=${base##*-}
           tag="build-fxfall-ZWRT-cmdc_hx5-9salite-next-${srcsha:0:8}-openclash-r${RUN_NUMBER}"
           mkdir -p out
-          find "$art" -type f -name '*sysupgrade.bin' -exec cp -f {} \; \;
-          find "$art" -type f -name '*initramfs.itb' -exec cp -f {} \; \;
-          find "$art" -type f -name 'sha256sums' -exec cp -f {} \; \;
+          find "$art" -type f -name '*sysupgrade.bin' -exec cp -f {} out/ \;
+          find "$art" -type f -name '*initramfs.itb' -exec cp -f {} out/ \;
+          find "$art" -type f -name 'sha256sums' -exec cp -f {} out/ \;
           cd out
           sha256sum *sysupgrade.bin *initramfs.itb > SHA256SUMS.ci
           notes=$(mktemp)
