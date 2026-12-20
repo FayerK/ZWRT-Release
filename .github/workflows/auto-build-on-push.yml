@@ -4,6 +4,10 @@ name: Trigger Build (by file marker)
 # 附加包：仅 luci-app-openclash。
 # 不生成 factory.bin。build-firmware 以 publish_release=false 走 Artifact，
 # 本工作流随后用全新 tag 建 Release，绝不覆盖任何旧 release。
+#
+# 关键：luci-app-openclash 依赖 ruby，ruby 的 RUBY_ENABLE_YJIT 在 aarch64 上
+# 默认 y，进而通过 PKG_BUILD_DEPENDS 拉入 rust/host（rust 1.96 需从源码编 rustc，
+# 在 runner 上反复失败）。OpenClash 用 ruby 处理 YAML 不需要 YJIT，故显式关掉。
 
 on:
   push:
@@ -37,7 +41,8 @@ jobs:
             -f packages=luci-app-openclash \
             -f with_initramfs=true \
             -f publish_release=false \
-            -f build_cache=restore+save
+            -f build_cache=restore+save \
+            -f 'extra_config=# CONFIG_RUBY_ENABLE_YJIT is not set'
           echo "dispatched at $(date -u +%FT%TZ)"
 
       - name: Wait for the build run
@@ -87,6 +92,7 @@ jobs:
             echo "### ZWRT HX5-9saLite - openclash only"
             echo "- Source: fxfall/ZWRT @ next (Linux 7.3.9), commit ${srcsha}"
             echo "- Added package: luci-app-openclash (only)"
+            echo "- YJIT disabled to avoid building rust from source"
             echo "- Assets: initramfs.itb, squashfs-sysupgrade.bin, sha256sums, SHA256SUMS.ci"
             echo "- No initramfs-factory.bin (openclash does not fit the 32 MiB kernel1 slot)"
             echo "- This is a brand-new tag: ${tag}; older releases are untouched."
