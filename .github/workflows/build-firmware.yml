@@ -175,6 +175,38 @@ jobs:
           # 取完整历史，版本号 / git describe 才能正确生成（仓库本身只有 20 MB）
           fetch-depth: 0
 
+      - name: 修补 zte 自定义设备变量泄漏
+        run: |
+          set -euo pipefail
+          # fxfall/ZWRT 的 cmdc_dcmg150 在 Device/ 块里设置 ZTE_ONU_HEADER_LAYOUT，
+          # 但既没登记 DEVICE_VARS 也没在 Device/Default 里重置，OpenWrt 逐设备
+          # 求值时该值会残留给后续设备：cmdc_hx5-9salite 的内核头因此被写成
+          # DCMG150 布局（0x10c=0/0x14c=1），platform.sh 报
+          # "invalid ZTE ONU kernel-slot header flags (1/0)" 拒绝升级。
+          # 源码仓不归本仓库管，检出后按固定锚点打补丁（幂等，找不到锚点即失败）。
+          f=target/linux/zte/image/Makefile
+          if [ ! -f "$f" ]; then
+            echo "未找到 $f，跳过（非 zte target）"
+            exit 0
+          fi
+          if grep -q 'ZTE_ONU_HEADER_LAYOUT' "$f"; then
+            echo "已包含 ZTE_ONU_HEADER_LAYOUT 修补，跳过"
+            exit 0
+          fi
+          python3 - "$f" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8').read()
+          anchor = 'include $(TOPDIR)/target/linux/zte/sr1010.mk\n'
+          assert anchor in s, 'sr1010.mk include anchor not found'
+          s = s.replace(anchor, anchor + '\n# 自定义设备变量登记 + 重置，避免跨设备残留\nDEVICE_VARS += ZTE_ONU_HEADER_LAYOUT\n', 1)
+          anchor2 = 'define Device/Default\n  PROFILES := Default\n'
+          assert anchor2 in s, 'Device/Default anchor not found'
+          s = s.replace(anchor2, anchor2 + '  ZTE_ONU_HEADER_LAYOUT :=\n', 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          grep -n 'ZTE_ONU_HEADER_LAYOUT' "$f"
+
       - name: 清理磁盘并挂载 swap
         run: |
           # 完整源码编译需要 20 GB 以上，先腾出 runner 上预装但用不到的空间
@@ -537,6 +569,7 @@ jobs:
           REF_SHA: ${{ steps.ref.outputs.sha }}
           SRC: ${{ steps.ref.outputs.repo }}
           SRC_BRANCH: ${{ inputs.branch }}
+          DEVICE: ${{ inputs.device }}
         run: |
           set -euo pipefail
           OUT=bin/targets/zte/zx279133
@@ -548,6 +581,40 @@ jobs:
           cd "$OUT"
           ls -lh
           find . -type f \( -name '*sysupgrade.bin' -o -name '*factory.bin' -o -name '*.itb' \) | sort
+
+          # 发布前硬校验：sysupgrade tar 里 kernel 的 480 字节厂商头必须是本机型
+          # 应得的布局（cmdc_dcmg150 用 0x14c，其余通用机型用 0x10c），并校验头 CRC，
+          # 防止变量泄漏再次把头部错误的镜像发出去。
+          python3 - <<'PY'
+          import glob, os, struct, tarfile, zlib
+
+          dev = os.environ.get('DEVICE', '')
+          want_dcmg = dev == 'cmdc_dcmg150'
+          MAGIC = bytes.fromhex('999999994444444455555555aaaaaaaa')
+
+          def crc32(b):
+              return zlib.crc32(b) & 0xffffffff
+
+          for f in sorted(glob.glob('*sysupgrade.bin')):
+              with tarfile.open(f) as t:
+                  mem = next(m for m in t.getmembers() if m.name.endswith('/kernel'))
+                  b = t.extractfile(mem).read(0x1e0)
+              assert b[:16] == MAGIC, f'{f}: bad outer magic {b[:16].hex()}'
+              flag0 = struct.unpack_from('<I', b, 0x50)[0]
+              f_10c = struct.unpack_from('<I', b, 0x10c)[0]
+              f_14c = struct.unpack_from('<I', b, 0x14c)[0]
+              assert flag0 == 1, f'{f}: header flag at 0x50 = {flag0}'
+              if want_dcmg:
+                  assert f_14c == 1 and f_10c == 0, f'{f}: expected dcmg150 header layout, got 0x10c={f_10c} 0x14c={f_14c}'
+                  crc = struct.unpack_from('<I', b, 0x150)[0]
+                  assert crc == crc32(b[0x14:0x150]), f'{f}: dcmg150 header CRC mismatch'
+              else:
+                  assert f_10c == 1 and f_14c == 0, f'{f}: expected generic header layout (0x10c=1), got 0x10c={f_10c} 0x14c={f_14c}'
+                  crc = struct.unpack_from('<I', b, 0x110)[0]
+                  assert crc == crc32(b[0x14:0x110]), f'{f}: generic header CRC mismatch'
+              layout = 'dcmg150' if want_dcmg else 'generic'
+              print(f'{f}: kernel header OK ({layout} layout)')
+          PY
 
           : > SHA256SUMS.ci
           while IFS= read -r f; do
