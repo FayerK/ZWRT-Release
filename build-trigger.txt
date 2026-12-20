@@ -6,4 +6,4 @@ build_cache: restore+save
 extra_config: # CONFIG_RUBY_ENABLE_YJIT is not set (workflow also forces two-pass defconfig)
 factory.bin: NOT generated
 release: created by trigger workflow with unique tag ...-openclash-r<run_number>
-requested: 2026-12-20 21:01 +0800 (fix ZTE_ONU_HEADER_LAYOUT cross-device leak -> generic kernel header; publish-time header layout+CRC check)
+requested: 2026-12-20 22:56 +0800 (fix patch guard that skipped ZTE_ONU_HEADER_LAYOUT fix in r8; rebuild r9)
