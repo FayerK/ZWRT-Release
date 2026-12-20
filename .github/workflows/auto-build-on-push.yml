@@ -1,7 +1,7 @@
 name: Trigger Build (by file marker)
 
 # probe-test 触发轨。本次：fxfall/ZWRT@next（Linux 7.3.9）/ cmdc_hx5-9salite。
-# 附加包：luci-app-passwall + luci-i18n-passwall-zh-cn + luci-app-prism。
+# 附加包：仅 luci-app-openclash。
 # 不生成 factory.bin。build-firmware 以 publish_release=false 走 Artifact，
 # 本工作流随后用全新 tag 建 Release，绝不覆盖任何旧 release。
 
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 355
 
     steps:
-      - name: Dispatch Build Firmware (passwall + prism, no factory)
+      - name: Dispatch Build Firmware (openclash only, no factory)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -34,10 +34,10 @@ jobs:
             -f repo=fxfall/ZWRT \
             -f branch=next \
             -f device=cmdc_hx5-9salite \
-            -f 'packages=luci-app-passwall luci-i18n-passwall-zh-cn luci-app-prism' \
+            -f packages=luci-app-openclash \
             -f with_initramfs=true \
             -f publish_release=false \
-            -f build_cache=restore+save
+            -f build_cache=off
           echo "dispatched at $(date -u +%FT%TZ)"
 
       - name: Wait for the build run
@@ -75,26 +75,27 @@ jobs:
           [ -n "$art" ] || { echo "::error::no firmware artifact found"; exit 1; }
           base=$(basename "$art")
           srcsha=${base##*-}
-          tag="build-fxfall-ZWRT-cmdc_hx5-9salite-next-${srcsha:0:8}-passwall-prism-r${RUN_NUMBER}"
+          tag="build-fxfall-ZWRT-cmdc_hx5-9salite-next-${srcsha:0:8}-openclash-r${RUN_NUMBER}"
           mkdir -p out
           find "$art" -type f -name '*sysupgrade.bin' -exec cp -f {} out/ \;
           find "$art" -type f -name '*initramfs.itb' -exec cp -f {} out/ \;
           find "$art" -type f -name 'sha256sums' -exec cp -f {} out/ \;
           cd out
           sha256sum *sysupgrade.bin *initramfs.itb > SHA256SUMS.ci
-          cat > notes.md <<EOF
-          ### ZWRT HX5-9saLite - passwall + prism
-          - Source: fxfall/ZWRT @ next (Linux 7.3.9), commit ${srcsha}
-          - Added packages: luci-app-passwall, luci-i18n-passwall-zh-cn, luci-app-prism
-          - Assets: initramfs.itb, squashfs-sysupgrade.bin, sha256sums, SHA256SUMS.ci
-          - No initramfs-factory.bin (does not fit the 32 MiB kernel1 slot with these packages)
-          - This is a brand-new tag: ${tag}; older releases are untouched.
-          EOF
+          notes=$(mktemp)
+          {
+            echo "### ZWRT HX5-9saLite - openclash only"
+            echo "- Source: fxfall/ZWRT @ next (Linux 7.3.9), commit ${srcsha}"
+            echo "- Added package: luci-app-openclash (only)"
+            echo "- Assets: initramfs.itb, squashfs-sysupgrade.bin, sha256sums, SHA256SUMS.ci"
+            echo "- No initramfs-factory.bin (openclash does not fit the 32 MiB kernel1 slot)"
+            echo "- This is a brand-new tag: ${tag}; older releases are untouched."
+          } > "$notes"
           mapfile -t assets < <(find . -maxdepth 1 -type f -printf '%f\n' | sort)
           gh release create "$tag" "${assets[@]}" \
             --repo "$GH_REPO" \
             --title "$tag" \
-            --notes-file notes.md
+            --notes-file "$notes"
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "release tag: $tag"
           gh release view "$tag" --repo "$GH_REPO"
