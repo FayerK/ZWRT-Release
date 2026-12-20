@@ -461,20 +461,35 @@ jobs:
       - name: 编译固件
         run: |
           # rust 1.96 从源码编译吃内存极凶（241MB 源码 + 完整 rustc 构建），
-          # 用 -j(nproc) 高并发编时极易 OOM / 被判 failed to build。
-          # 先单独把 rust 这个 host 包单线程编出来并装好，成功后再并行编其余：
-          #   make -j1 package/feeds/packages/rust/host/install
-          # 若本机 feeds 路径不同导致该目标不存在，则跳过、退回低并发整体编译。
+          # 高并发下极易 OOM / 被判 failed to build，必须先单线程编好 host 工具。
+          #
+          # 坑：feeds install 后 package/feeds/* 都是符号链接，grep -r 默认不跟随，
+          # 之前用 `grep -rl ... package/feeds` 会返回空，导致预编译被跳过，
+          # rust 掉回 make -j2 高并发编译而失败。这里改用 test -f 直接命中符号链接。
           echo "=== 阶段 1/2：单线程预编译 rust host 工具 ==="
-          rust_target=$(grep -rl 'PKG_NAME:=rust' package/feeds 2>/dev/null | head -1 | sed 's#/Makefile$##')
-          if [ -n "$rust_target" ]; then
-            if ! make -j1 "$rust_target/host/install"; then
-              echo "::warning::rust 预编译未成功，改用低并发整体编译兜底"
-            else
-              echo "rust host 工具编译完成"
+          rust_target=""
+          # 符号链接路径(package/feeds/...)和 feeds 真实路径(feeds/...)都试，双保险
+          for d in \
+            package/feeds/packages/rust \
+            package/feeds/*/rust \
+            package/feeds/*/lang/rust \
+            feeds/packages/lang/rust \
+            feeds/*/lang/rust \
+            feeds/*/*/rust; do
+            if [ -f "$d/Makefile" ] && grep -q 'PKG_NAME:=rust' "$d/Makefile" 2>/dev/null; then
+              rust_target="$d"
+              break
             fi
+          done
+          if [ -n "$rust_target" ]; then
+            echo "找到 rust 目标: $rust_target"
+            if ! make -j1 "$rust_target/host/install"; then
+              echo "::error::rust host 预编译失败（单线程），终止以避免重复浪费一小时"
+              exit 1
+            fi
+            echo "rust host 工具编译完成"
           else
-            echo "未找到 rust 包目录，跳过预编译"
+            echo "::warning::未找到 rust 包目录，跳过预编译；若随后 rust 失败请检查 feeds install"
           fi
           echo "=== 阶段 2/2：低并发编译固件（-j2）==="
           if ! make -j2; then
@@ -519,7 +534,7 @@ jobs:
             echo "| initramfs | ${{ inputs.with_initramfs }} |"
             echo
             echo "| 文件 | 大小（字节） |"
-            echo "| :--- | ---: |"
+            echo "| :--- | :--- |"
             find . -type f \( -name '*sysupgrade.bin' -o -name '*factory.bin' -o -name '*.itb' \) \
               -printf '| `%f` | %s |\n' | sort
             echo
@@ -626,7 +641,8 @@ jobs:
 
           mapfile -t files < <(find "$OUT" -type f \
             \( -name '*sysupgrade.bin' -o -name '*factory.bin' -o -name '*.itb' \
-               -o -name 'sha256sums' -o -name 'SHA256SUMS.ci' \) | sort)
+               -o -name 'sha256sums' -o -name 'SHA256SUMS.ci' \
+            \) | sort)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::没有可发布的镜像文件"
             exit 1
@@ -684,4 +700,3 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
-          
