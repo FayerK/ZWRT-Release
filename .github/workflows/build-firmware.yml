@@ -189,7 +189,11 @@ jobs:
             echo "未找到 $f，跳过（非 zte target）"
             exit 0
           fi
-          if grep -q 'ZTE_ONU_HEADER_LAYOUT' "$f"; then
+          # 注意：原 Makefile 的 Build 命令里本来就有 $(ZTE_ONU_HEADER_LAYOUT)，
+          # 不能只 grep 变量名（那样会误判为已修补，导致本次 r8 补丁被跳过）。
+          # 只看是否真的插入了登记语句和重置赋值。
+          if grep -q '^DEVICE_VARS += ZTE_ONU_HEADER_LAYOUT' "$f" \
+             && grep -q 'ZTE_ONU_HEADER_LAYOUT :=' "$f"; then
             echo "已包含 ZTE_ONU_HEADER_LAYOUT 修补，跳过"
             exit 0
           fi
@@ -586,7 +590,7 @@ jobs:
           # 应得的布局（cmdc_dcmg150 用 0x14c，其余通用机型用 0x10c），并校验头 CRC，
           # 防止变量泄漏再次把头部错误的镜像发出去。
           python3 - <<'PY'
-          import glob, os, struct, tarfile, zlib
+          import glob, os, struct, sys, tarfile, zlib
 
           dev = os.environ.get('DEVICE', '')
           want_dcmg = dev == 'cmdc_dcmg150'
@@ -595,25 +599,41 @@ jobs:
           def crc32(b):
               return zlib.crc32(b) & 0xffffffff
 
-          for f in sorted(glob.glob('*sysupgrade.bin')):
+          files = sorted(glob.glob('*sysupgrade.bin'))
+          if not files:
+              print('::error::没有找到 *sysupgrade.bin，无法做内核头校验')
+              sys.exit(1)
+
+          bad = False
+          for f in files:
               with tarfile.open(f) as t:
                   mem = next(m for m in t.getmembers() if m.name.endswith('/kernel'))
                   b = t.extractfile(mem).read(0x1e0)
-              assert b[:16] == MAGIC, f'{f}: bad outer magic {b[:16].hex()}'
               flag0 = struct.unpack_from('<I', b, 0x50)[0]
               f_10c = struct.unpack_from('<I', b, 0x10c)[0]
               f_14c = struct.unpack_from('<I', b, 0x14c)[0]
-              assert flag0 == 1, f'{f}: header flag at 0x50 = {flag0}'
+              crc110 = struct.unpack_from('<I', b, 0x110)[0]
+              crc150 = struct.unpack_from('<I', b, 0x150)[0]
+              magic_ok = b[:16] == MAGIC
+              crc110_ok = crc110 == crc32(b[0x14:0x110])
+              crc150_ok = crc150 == crc32(b[0x14:0x150])
+              print('DIAG %s: magic=%s flag50=%d 0x44=%d 0x10c=%d 0x110=%08x(crc_ok=%s) 0x14c=%d 0x150=%08x(crc_ok=%s)'
+                    % (f, magic_ok, flag0, struct.unpack_from('<I', b, 0x44)[0],
+                       f_10c, crc110, crc110_ok, f_14c, crc150, crc150_ok))
               if want_dcmg:
-                  assert f_14c == 1 and f_10c == 0, f'{f}: expected dcmg150 header layout, got 0x10c={f_10c} 0x14c={f_14c}'
-                  crc = struct.unpack_from('<I', b, 0x150)[0]
-                  assert crc == crc32(b[0x14:0x150]), f'{f}: dcmg150 header CRC mismatch'
+                  ok = magic_ok and flag0 == 1 and f_14c == 1 and f_10c == 0 and crc150_ok
+                  want = 'dcmg150 (0x14c=1, 0x10c=0)'
               else:
-                  assert f_10c == 1 and f_14c == 0, f'{f}: expected generic header layout (0x10c=1), got 0x10c={f_10c} 0x14c={f_14c}'
-                  crc = struct.unpack_from('<I', b, 0x110)[0]
-                  assert crc == crc32(b[0x14:0x110]), f'{f}: generic header CRC mismatch'
-              layout = 'dcmg150' if want_dcmg else 'generic'
-              print(f'{f}: kernel header OK ({layout} layout)')
+                  ok = magic_ok and flag0 == 1 and f_10c == 1 and f_14c == 0 and crc110_ok
+                  want = 'generic (0x10c=1, 0x14c=0)'
+              if ok:
+                  print('%s: kernel header OK (%s)' % (f, 'dcmg150' if want_dcmg else 'generic'))
+              else:
+                  print('::error::%s: kernel header check FAILED, want %s; got magic=%s flag50=%d 0x10c=%d 0x14c=%d crc110_ok=%s crc150_ok=%s'
+                        % (f, want, magic_ok, flag0, f_10c, f_14c, crc110_ok, crc150_ok))
+                  bad = True
+          if bad:
+              sys.exit(1)
           PY
 
           : > SHA256SUMS.ci
