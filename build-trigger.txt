@@ -3,7 +3,7 @@ packages: luci-app-openclash (only)
 with_initramfs: true
 publish_release: false (build-firmware uploads Artifact only)
 build_cache: restore+save
-extra_config: # CONFIG_RUBY_ENABLE_YJIT is not set (avoid building rust from source)
+extra_config: # CONFIG_RUBY_ENABLE_YJIT is not set (workflow also forces two-pass defconfig)
 factory.bin: NOT generated
 release: created by trigger workflow with unique tag ...-openclash-r<run_number>
-requested: 2026-12-20 18:36 +0800 (YJIT disabled, rust bypassed)
+requested: 2026-12-20 18:49 +0800 (two-pass defconfig disables YJIT -> no rust)
