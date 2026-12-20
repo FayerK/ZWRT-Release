@@ -1,7 +1,7 @@
 trigger build: fxfall/ZWRT@next (Linux 7.3.9) / cmdc_hx5-9salite
-packages: luci-app-passwall luci-i18n-passwall-zh-cn luci-app-prism
+packages: luci-app-openclash (only)
 with_initramfs: true
 publish_release: false (build-firmware uploads Artifact only)
 factory.bin: NOT generated
-release: created by trigger workflow with unique tag ...-passwall-prism-r<run_number>
-requested: 2026-12-20 08:43 +0800
+release: created by trigger workflow with unique tag ...-openclash-r<run_number>
+requested: 2026-12-20 13:48 +0800
