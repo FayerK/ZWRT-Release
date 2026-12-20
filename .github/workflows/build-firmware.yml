@@ -193,10 +193,10 @@ jobs:
             set +e
             sudo swapoff /swapfile 2>/dev/null
             sudo rm -f /swapfile
-            sudo fallocate -l 4G /swapfile 2>/dev/null
+            sudo fallocate -l 8G /swapfile 2>/dev/null
             if [ ! -s /swapfile ]; then
               sudo rm -f /swapfile
-              sudo dd if=/dev/zero of=/swapfile bs=1M count=4096 status=none
+              sudo dd if=/dev/zero of=/swapfile bs=1M count=8192 status=none
             fi
             sudo chmod 600 /swapfile && sudo mkswap /swapfile >/dev/null && sudo swapon /swapfile
             if [ $? -ne 0 ]; then
@@ -417,18 +417,67 @@ jobs:
           # 配额留给 A 层的工具链/dl 缓存：ccache 实测只长到 ~730 MB，
           # 3G 上限没必要，压到 1G 避免把整个仓库的 10 GB 配额挤爆
           ccache -M 1G || true
-          # 并发下载偶发失败，串行再补一次
-          make download -j8 || make download -j1 V=s || true
-          # 下载中断会留下 0 字节文件，等到编译才报错很难排查，这里提前提示
-          broken=$(find dl -type f -size -1024c 2>/dev/null | head -20 || true)
-          if [ -n "$broken" ]; then
-            echo "::warning::以下源码包下载不完整，相关软件包编译时会失败:"
-            echo "$broken"
+          # 大包（rust 源码 ~230MB、go 等）在高并发下极易下成半成品，
+          # 半成品到编译期才以 "failed to build" 暴露。策略：
+          #   每轮先删掉明显不完整的 (<1KB) 文件，再串行 make download
+          #   （OpenWrt 会按 PKG_HASH 校验，hash 不符会自动删掉重下），
+          #   任何一轮报错或仍有半成品就重试，最多 3 轮，之后 fail fast。
+          ok=0
+          for attempt in 1 2 3; do
+            echo "=== 下载尝试 ${attempt}/3 ==="
+            broken=$(find dl -type f -size -1024c 2>/dev/null || true)
+            if [ -n "$broken" ]; then
+              echo "删除上一轮疑似不完整文件:"; echo "$broken"
+              rm -f $broken
+            fi
+            if make download -j1 V=s; then
+              broken=$(find dl -type f -size -1024c 2>/dev/null || true)
+              if [ -z "$broken" ]; then
+                ok=1; break
+              fi
+              echo "仍有不完整文件:"; echo "$broken"
+            else
+              echo "make download 本轮返回错误"
+            fi
+            echo "第 ${attempt} 轮下载未完全成功，重试"
+            sleep 3
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "::error::源码包经 3 轮下载仍有失败/不完整，终止编译（避免 rust 等大包带病编译）"
+            exit 1
           fi
+          # 单独确认 rust 大包完整（241MB），这是本次失败的直接原因
+          rust_arc=$(find dl -maxdepth 1 -name 'rustc-*-src.tar.xz' 2>/dev/null | head -1)
+          if [ -n "$rust_arc" ]; then
+            sz=$(stat -c%s "$rust_arc")
+            echo "rust 源码包: $rust_arc ($sz 字节)"
+            if [ "$sz" -lt 200000000 ]; then
+              echo "::error::rust 源码包明显不完整（${sz} < 200MB），终止"
+              exit 1
+            fi
+          fi
+          echo "所有源码包下载并校验通过"
 
       - name: 编译固件
         run: |
-          if ! make -j"$(nproc)"; then
+          # rust 1.96 从源码编译吃内存极凶（241MB 源码 + 完整 rustc 构建），
+          # 用 -j(nproc) 高并发编时极易 OOM / 被判 failed to build。
+          # 先单独把 rust 这个 host 包单线程编出来并装好，成功后再并行编其余：
+          #   make -j1 package/feeds/packages/rust/host/install
+          # 若本机 feeds 路径不同导致该目标不存在，则跳过、退回低并发整体编译。
+          echo "=== 阶段 1/2：单线程预编译 rust host 工具 ==="
+          rust_target=$(grep -rl 'PKG_NAME:=rust' package/feeds 2>/dev/null | head -1 | sed 's#/Makefile$##')
+          if [ -n "$rust_target" ]; then
+            if ! make -j1 "$rust_target/host/install"; then
+              echo "::warning::rust 预编译未成功，改用低并发整体编译兜底"
+            else
+              echo "rust host 工具编译完成"
+            fi
+          else
+            echo "未找到 rust 包目录，跳过预编译"
+          fi
+          echo "=== 阶段 2/2：低并发编译固件（-j2）==="
+          if ! make -j2; then
             echo "::warning::并行编译失败，改用单线程重跑以拿到完整报错"
             make -j1 V=s
           fi
@@ -635,3 +684,4 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+          
