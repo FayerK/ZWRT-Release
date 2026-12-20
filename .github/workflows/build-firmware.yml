@@ -356,15 +356,29 @@ jobs:
             echo "::error::make defconfig 失败，见上方日志（多为 feeds 元数据或 package Makefile 报错）"
             exit 1
           fi
-          # 复核：RUBY_ENABLE_YJIT 在 aarch64 上 default y，若 extra_config 明确
-          # 关闭，defconfig 不应把它覆盖回 y（否则会重新拉入 rust/host）。
-          if printf '%s\n' "$EXTRA_CONFIG" | grep -qF 'CONFIG_RUBY_ENABLE_YJIT is not set'; then
-            if grep -qx 'CONFIG_RUBY_ENABLE_YJIT=y' .config; then
-              echo "::error::defconfig 把 RUBY_ENABLE_YJIT 重新设为 y，无法绕开 rust 编译"
-              exit 1
-            fi
-            echo "已确认 CONFIG_RUBY_ENABLE_YJIT 关闭，rust 不会进入依赖图"
+
+          # 关掉 ruby YJIT。HX5 是 aarch64（x86_64 同样），ruby 的 config
+          # RUBY_ENABLE_YJIT 在这些架构上 default y；而 ruby Makefile 里
+          #   PKG_BUILD_DEPENDS:=ruby/host RUBY_ENABLE_YJIT:rust/host
+          # YJIT 一开就把 rust 1.96 拉进依赖图，从 241MB 源码编译完整 rustc，
+          # 在 runner 上反复失败。OpenClash 用 ruby 只解析 YAML，不需要 YJIT。
+          #
+          # 注意：第一次 defconfig 时 ruby 才通过 luci-app-openclash 的依赖被选中，
+          # 种子 .config 里预先写的 "# ... is not set" 可能因符号当时不可见被丢弃、
+          # 随后按 default y 落成 y。所以必须在第一次 defconfig 之后再写入并
+          # 跑第二次 defconfig，最后再断言它确实不是 y。
+          sed -i '/CONFIG_RUBY_ENABLE_YJIT/d' .config
+          echo "# CONFIG_RUBY_ENABLE_YJIT is not set" >> .config
+          if ! make defconfig; then
+            echo "::error::第二次 make defconfig 失败（应用 YJIT 关闭时）"
+            exit 1
           fi
+          if grep -qx 'CONFIG_RUBY_ENABLE_YJIT=y' .config; then
+            echo "::error::RUBY_ENABLE_YJIT 仍为 y，rust/host 会被拉进依赖图并再次从源码编译失败"
+            grep 'RUBY' .config || true
+            exit 1
+          fi
+          echo "已确认 CONFIG_RUBY_ENABLE_YJIT 关闭，rust 不会进入依赖图"
           if [ ! -s tmp/.packageinfo ]; then
             echo "::error::tmp/.packageinfo 未生成，feeds 安装可能失败"
             exit 1
@@ -478,7 +492,8 @@ jobs:
           # 只有 rust 真的在依赖图里才预编译。已知唯一引入路径：
           #   luci-app-openclash -> ruby -> RUBY_ENABLE_YJIT (aarch64 默认 y)
           #   -> PKG_BUILD_DEPENDS: RUBY_ENABLE_YJIT:rust/host
-          # 用 -f extra_config='# CONFIG_RUBY_ENABLE_YJIT is not set' 关掉即可绕开，
+          # 生成 .config 步骤已在第二轮 defconfig 强制关闭 YJIT；若这里仍看到
+          # YJIT=y / 进入预编译分支，说明配置阶段被绕过，应把它当错误排查，
           # 此时若仍强行 make rust/host/install 会编一个根本用不到的 rust。
           echo "=== 阶段 1/2：单线程预编译 rust host 工具 ==="
           if ! grep -qx 'CONFIG_RUBY_ENABLE_YJIT=y' .config; then
@@ -500,7 +515,7 @@ jobs:
             done
             if [ -n "$rust_target" ]; then
               echo "找到 rust 目标: $rust_target"
-              if ! make -j1 "$rust_target/host/install"; then
+              if ! make -j1 V=s "$rust_target/host/install"; then
                 echo "::error::rust host 预编译失败（单线程），终止以避免重复浪费一小时"
                 exit 1
               fi
