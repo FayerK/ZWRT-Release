@@ -356,6 +356,15 @@ jobs:
             echo "::error::make defconfig 失败，见上方日志（多为 feeds 元数据或 package Makefile 报错）"
             exit 1
           fi
+          # 复核：RUBY_ENABLE_YJIT 在 aarch64 上 default y，若 extra_config 明确
+          # 关闭，defconfig 不应把它覆盖回 y（否则会重新拉入 rust/host）。
+          if printf '%s\n' "$EXTRA_CONFIG" | grep -qF 'CONFIG_RUBY_ENABLE_YJIT is not set'; then
+            if grep -qx 'CONFIG_RUBY_ENABLE_YJIT=y' .config; then
+              echo "::error::defconfig 把 RUBY_ENABLE_YJIT 重新设为 y，无法绕开 rust 编译"
+              exit 1
+            fi
+            echo "已确认 CONFIG_RUBY_ENABLE_YJIT 关闭，rust 不会进入依赖图"
+          fi
           if [ ! -s tmp/.packageinfo ]; then
             echo "::error::tmp/.packageinfo 未生成，feeds 安装可能失败"
             exit 1
@@ -466,30 +475,39 @@ jobs:
           # 坑：feeds install 后 package/feeds/* 都是符号链接，grep -r 默认不跟随，
           # 之前用 `grep -rl ... package/feeds` 会返回空，导致预编译被跳过，
           # rust 掉回 make -j2 高并发编译而失败。这里改用 test -f 直接命中符号链接。
+          # 只有 rust 真的在依赖图里才预编译。已知唯一引入路径：
+          #   luci-app-openclash -> ruby -> RUBY_ENABLE_YJIT (aarch64 默认 y)
+          #   -> PKG_BUILD_DEPENDS: RUBY_ENABLE_YJIT:rust/host
+          # 用 -f extra_config='# CONFIG_RUBY_ENABLE_YJIT is not set' 关掉即可绕开，
+          # 此时若仍强行 make rust/host/install 会编一个根本用不到的 rust。
           echo "=== 阶段 1/2：单线程预编译 rust host 工具 ==="
-          rust_target=""
-          # 符号链接路径(package/feeds/...)和 feeds 真实路径(feeds/...)都试，双保险
-          for d in \
-            package/feeds/packages/rust \
-            package/feeds/*/rust \
-            package/feeds/*/lang/rust \
-            feeds/packages/lang/rust \
-            feeds/*/lang/rust \
-            feeds/*/*/rust; do
-            if [ -f "$d/Makefile" ] && grep -q 'PKG_NAME:=rust' "$d/Makefile" 2>/dev/null; then
-              rust_target="$d"
-              break
-            fi
-          done
-          if [ -n "$rust_target" ]; then
-            echo "找到 rust 目标: $rust_target"
-            if ! make -j1 "$rust_target/host/install"; then
-              echo "::error::rust host 预编译失败（单线程），终止以避免重复浪费一小时"
-              exit 1
-            fi
-            echo "rust host 工具编译完成"
+          if ! grep -qx 'CONFIG_RUBY_ENABLE_YJIT=y' .config; then
+            echo "rust 不在本次依赖图中（RUBY_ENABLE_YJIT 未启用），跳过 rust 预编译"
           else
-            echo "::warning::未找到 rust 包目录，跳过预编译；若随后 rust 失败请检查 feeds install"
+            rust_target=""
+            # 符号链接路径(package/feeds/...)和 feeds 真实路径(feeds/...)都试，双保险
+            for d in \
+              package/feeds/packages/rust \
+              package/feeds/*/rust \
+              package/feeds/*/lang/rust \
+              feeds/packages/lang/rust \
+              feeds/*/lang/rust \
+              feeds/*/*/rust; do
+              if [ -f "$d/Makefile" ] && grep -q 'PKG_NAME:=rust' "$d/Makefile" 2>/dev/null; then
+                rust_target="$d"
+                break
+              fi
+            done
+            if [ -n "$rust_target" ]; then
+              echo "找到 rust 目标: $rust_target"
+              if ! make -j1 "$rust_target/host/install"; then
+                echo "::error::rust host 预编译失败（单线程），终止以避免重复浪费一小时"
+                exit 1
+              fi
+              echo "rust host 工具编译完成"
+            else
+              echo "::warning::未找到 rust 包目录，跳过预编译；若随后 rust 失败请检查 feeds install"
+            fi
           fi
           echo "=== 阶段 2/2：低并发编译固件（-j2）==="
           if ! make -j2; then
@@ -534,7 +552,7 @@ jobs:
             echo "| initramfs | ${{ inputs.with_initramfs }} |"
             echo
             echo "| 文件 | 大小（字节） |"
-            echo "| :--- | :--- |"
+            echo "| :--- | ---: |"
             find . -type f \( -name '*sysupgrade.bin' -o -name '*factory.bin' -o -name '*.itb' \) \
               -printf '| `%f` | %s |\n' | sort
             echo
@@ -641,8 +659,7 @@ jobs:
 
           mapfile -t files < <(find "$OUT" -type f \
             \( -name '*sysupgrade.bin' -o -name '*factory.bin' -o -name '*.itb' \
-               -o -name 'sha256sums' -o -name 'SHA256SUMS.ci' \
-            \) | sort)
+               -o -name 'sha256sums' -o -name 'SHA256SUMS.ci' \) | sort)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::没有可发布的镜像文件"
             exit 1
